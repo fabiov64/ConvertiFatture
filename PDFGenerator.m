@@ -238,6 +238,109 @@ static void disegnaGriglia(CGContextRef ctx,
 }
 
 /* ============================================================
+   Celle a altezza variabile (testo su più righe)
+   ============================================================ */
+
+/*
+ * Misura l'altezza di cella necessaria per contenere txt avvolto su più righe
+ * nella colonna larga `larghezza` pt.  Restituisce H_RIG se il testo è breve
+ * abbastanza da stare su una riga sola.
+ */
+static CGFloat altezzaTestoAvvolto(NSString *txt, CGFloat larghezza) {
+    if (!txt.length) return H_RIG;
+    CTFontRef f = CTFontCreateWithName(F_REG, FS_STD, NULL);
+    NSDictionary *attr = @{(__bridge id)kCTFontAttributeName: (__bridge id)f};
+    NSAttributedString *as = [[NSAttributedString alloc] initWithString:txt attributes:attr];
+    /* Prima verifica se il testo sta su una sola riga */
+    CTLineRef ln = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+    CGFloat lw = CTLineGetTypographicBounds(ln, NULL, NULL, NULL);
+    CFRelease(ln);
+    if (lw <= larghezza - 2*PAD_H) {
+        CFRelease(f);
+        return H_RIG;
+    }
+    /* Testo più largo: calcola l'altezza reale con wrapping */
+    CTFramesetterRef fs = CTFramesetterCreateWithAttributedString(
+        (__bridge CFAttributedStringRef)as);
+    CGSize size = CTFramesetterSuggestFrameSizeWithConstraints(
+        fs, CFRangeMake(0, 0), NULL,
+        CGSizeMake(larghezza - 2*PAD_H, CGFLOAT_MAX), NULL);
+    CFRelease(fs); CFRelease(f);
+    return MAX(H_RIG, ceil(size.height) + 2*PAD_V + 2);
+}
+
+/*
+ * Disegna una singola riga di testo in una cella di altezza h (allineata in
+ * alto, stessa posizione visiva di disegnaTestoCella in una cella H_RIG).
+ */
+static void disegnaTestoCellaH(CGContextRef ctx,
+                                NSString *txt, BOOL bold, NSTextAlignment align,
+                                CGFloat x, CGFloat yBot, CGFloat w, CGFloat h,
+                                CGFloat r, CGFloat g, CGFloat b) {
+    if (!txt.length) return;
+    CFStringRef fn = bold ? F_BLD : F_REG;
+    /* Baseline alla stessa distanza dal bordo superiore di una cella H_RIG */
+    CGFloat y_base = yBot + h - (H_RIG - PAD_V);
+
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, CGRectMake(x + 1, yBot, w - 2, h));
+
+    switch (align) {
+        case NSTextAlignmentRight:
+            disegnaTestoDx(ctx, txt, x + w - PAD_H, y_base, fn, FS_STD, r, g, b);
+            break;
+        case NSTextAlignmentCenter: {
+            CTFontRef cf = CTFontCreateWithName(fn, FS_STD, NULL);
+            NSDictionary *a = @{(__bridge id)kCTFontAttributeName: (__bridge id)cf};
+            NSAttributedString *as = [[NSAttributedString alloc] initWithString:txt attributes:a];
+            CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)as);
+            CGFloat lw = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+            CFRelease(line); CFRelease(cf);
+            disegnaTesto(ctx, txt, x + (w - lw) / 2.0, y_base, fn, FS_STD, r, g, b);
+            break;
+        }
+        default:
+            disegnaTesto(ctx, txt, x + PAD_H, y_base, fn, FS_STD, r, g, b);
+    }
+    CGContextRestoreGState(ctx);
+}
+
+/*
+ * Disegna testo avvolto su più righe in una cella di altezza h tramite
+ * CTFrameDraw. Usare solo quando h > H_RIG (testo lungo che non sta su una
+ * riga). Per testo breve usare disegnaTestoCella o disegnaTestoCellaH.
+ */
+static void disegnaTestoCellaMultiriga(CGContextRef ctx,
+                                        NSString *txt, BOOL bold,
+                                        CGFloat x, CGFloat yBot, CGFloat w, CGFloat h,
+                                        CGFloat r, CGFloat g, CGFloat b) {
+    if (!txt.length) return;
+    CTFontRef f = CTFontCreateWithName(bold ? F_BLD : F_REG, FS_STD, NULL);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGFloat comp[] = {r, g, b, 1.0};
+    CGColorRef c = CGColorCreate(cs, comp);
+    CGColorSpaceRelease(cs);
+    NSDictionary *attr = @{
+        (__bridge id)kCTFontAttributeName:            (__bridge id)f,
+        (__bridge id)kCTForegroundColorAttributeName: (__bridge id)c,
+    };
+    NSAttributedString *as = [[NSAttributedString alloc] initWithString:txt attributes:attr];
+    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString(
+        (__bridge CFAttributedStringRef)as);
+    /* Area testo con padding su tutti i lati */
+    CGMutablePathRef path = CGPathCreateMutable();
+    CGPathAddRect(path, NULL, CGRectMake(x + PAD_H, yBot + PAD_V,
+                                         w - 2*PAD_H, h - 2*PAD_V));
+    CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, NULL);
+    CGContextSaveGState(ctx);
+    CGContextClipToRect(ctx, CGRectMake(x + 1, yBot, w - 2, h));
+    CTFrameDraw(frame, ctx);
+    CGContextRestoreGState(ctx);
+    CFRelease(frame); CGPathRelease(path);
+    CFRelease(framesetter); CGColorRelease(c); CFRelease(f);
+}
+
+/* ============================================================
    Funzioni di formattazione
    ============================================================ */
 
@@ -509,8 +612,8 @@ static CGFloat disegnaDatiGenerali(CGContextRef ctx, const FatturaData *f, CGFlo
     const CGFloat x2 = x1 + w1;
     const CGFloat x3 = x2 + w2;
     const CGFloat x4 = x3 + w3;
+    const CGFloat wCausale = w2 + w3 + w4;
 
-    /* Ricostruisce descrizione tipo documento */
     NSString *tipoDesc = [NSString stringWithFormat:@"%s – %@",
                           f->tipoDocumento, descTipoDoc(f->tipoDocumento)];
     NSString *divisa   = [NSString stringWithUTF8String:f->divisa[0] ? f->divisa : "EUR"];
@@ -518,68 +621,76 @@ static CGFloat disegnaDatiGenerali(CGContextRef ctx, const FatturaData *f, CGFlo
     NSString *data     = fmtData(f->data);
     NSString *causale  = [NSString stringWithUTF8String:f->causale[0] ? f->causale : ""];
 
-    /* ----- Sfondo celle etichetta (grigio) ----- */
-    /* Riga 1 */
-    riempireRettangolo(ctx, x1, y - H_RIG,     w1, H_RIG, SFTH_R, SFTH_G, SFTH_B);
-    riempireRettangolo(ctx, x3, y - H_RIG,     w3, H_RIG, SFTH_R, SFTH_G, SFTH_B);
-    /* Riga 2 */
-    riempireRettangolo(ctx, x1, y - 2*H_RIG,   w1, H_RIG, SFTH_R, SFTH_G, SFTH_B);
-    riempireRettangolo(ctx, x3, y - 2*H_RIG,   w3, H_RIG, SFTH_R, SFTH_G, SFTH_B);
-    /* Riga 3 */
-    riempireRettangolo(ctx, x1, y - 3*H_RIG,   w1, H_RIG, SFTH_R, SFTH_G, SFTH_B);
+    /* Altezza della riga Causale: espandersi se il testo va a capo */
+    CGFloat h3 = altezzaTestoAvvolto(causale, wCausale);
 
-    /* ----- Testo righe ----- */
+    CGFloat yTop  = y;
+    CGFloat y1Bot = yTop - H_RIG;
+    CGFloat y2Bot = y1Bot - H_RIG;
+    CGFloat y3Bot = y2Bot - h3;
+
+    /* ----- Sfondo celle etichetta (grigio) ----- */
+    riempireRettangolo(ctx, x1, y1Bot, w1, H_RIG, SFTH_R, SFTH_G, SFTH_B);
+    riempireRettangolo(ctx, x3, y1Bot, w3, H_RIG, SFTH_R, SFTH_G, SFTH_B);
+    riempireRettangolo(ctx, x1, y2Bot, w1, H_RIG, SFTH_R, SFTH_G, SFTH_B);
+    riempireRettangolo(ctx, x3, y2Bot, w3, H_RIG, SFTH_R, SFTH_G, SFTH_B);
+    riempireRettangolo(ctx, x1, y3Bot, w1, h3,    SFTH_R, SFTH_G, SFTH_B);
+
+    /* ----- Testo righe 1 e 2 (singola riga) ----- */
     disegnaTestoCella(ctx, @"Tipo documento", YES, NSTextAlignmentLeft,
-                      x1, y-H_RIG, w1, TXT_R, TXT_G, TXT_B);
+                      x1, y1Bot, w1, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, tipoDesc, NO, NSTextAlignmentLeft,
-                      x2, y-H_RIG, w2, TXT_R, TXT_G, TXT_B);
+                      x2, y1Bot, w2, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"Divisa", YES, NSTextAlignmentLeft,
-                      x3, y-H_RIG, w3, TXT_R, TXT_G, TXT_B);
+                      x3, y1Bot, w3, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, divisa, NO, NSTextAlignmentLeft,
-                      x4, y-H_RIG, w4, TXT_R, TXT_G, TXT_B);
+                      x4, y1Bot, w4, TXT_R, TXT_G, TXT_B);
 
     disegnaTestoCella(ctx, @"Numero", YES, NSTextAlignmentLeft,
-                      x1, y-2*H_RIG, w1, TXT_R, TXT_G, TXT_B);
+                      x1, y2Bot, w1, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, numero, NO, NSTextAlignmentLeft,
-                      x2, y-2*H_RIG, w2, TXT_R, TXT_G, TXT_B);
+                      x2, y2Bot, w2, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"Data", YES, NSTextAlignmentLeft,
-                      x3, y-2*H_RIG, w3, TXT_R, TXT_G, TXT_B);
+                      x3, y2Bot, w3, TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, data, NO, NSTextAlignmentLeft,
-                      x4, y-2*H_RIG, w4, TXT_R, TXT_G, TXT_B);
+                      x4, y2Bot, w4, TXT_R, TXT_G, TXT_B);
 
-    disegnaTestoCella(ctx, @"Causale", YES, NSTextAlignmentLeft,
-                      x1, y-3*H_RIG, w1, TXT_R, TXT_G, TXT_B);
-    /* Il valore causale occupa le colonne 2-4 unificate */
-    disegnaTestoCella(ctx, causale, NO, NSTextAlignmentLeft,
-                      x2, y-3*H_RIG, w2+w3+w4, TXT_R, TXT_G, TXT_B);
+    /* ----- Riga 3: Causale — colonne 2-4 unificate, altezza variabile ----- */
+    disegnaTestoCellaH(ctx, @"Causale", YES, NSTextAlignmentLeft,
+                       x1, y3Bot, w1, h3, TXT_R, TXT_G, TXT_B);
+    if (h3 > H_RIG)
+        disegnaTestoCellaMultiriga(ctx, causale, NO,
+                                   x2, y3Bot, wCausale, h3, TXT_R, TXT_G, TXT_B);
+    else
+        disegnaTestoCella(ctx, causale, NO, NSTextAlignmentLeft,
+                          x2, y3Bot, wCausale, TXT_R, TXT_G, TXT_B);
 
     /* ----- Griglia ----- */
-    CGFloat yBot = y - 3*H_RIG;
     CGContextSetRGBStrokeColor(ctx, BRD_R, BRD_G, BRD_B, 1.0);
     CGContextSetLineWidth(ctx, 0.5);
 
     /* Bordo esterno */
-    CGContextStrokeRect(ctx, CGRectMake(x1, yBot, PDF_W, 3*H_RIG));
+    CGContextStrokeRect(ctx, CGRectMake(x1, y3Bot, PDF_W, yTop - y3Bot));
 
     /* Linee orizzontali interne */
-    CGContextMoveToPoint(ctx, x1, y - H_RIG);
-    CGContextAddLineToPoint(ctx, x1 + PDF_W, y - H_RIG);
-    CGContextMoveToPoint(ctx, x1, y - 2*H_RIG);
-    CGContextAddLineToPoint(ctx, x1 + PDF_W, y - 2*H_RIG);
+    CGContextMoveToPoint(ctx, x1, y1Bot);
+    CGContextAddLineToPoint(ctx, x1 + PDF_W, y1Bot);
+    CGContextMoveToPoint(ctx, x1, y2Bot);
+    CGContextAddLineToPoint(ctx, x1 + PDF_W, y2Bot);
 
-    /* Linea verticale col1-col2 (tutte le righe) */
-    CGContextMoveToPoint(ctx, x2, yBot);
-    CGContextAddLineToPoint(ctx, x2, y);
+    /* Linea verticale col1-col2 (tutte e 3 le righe) */
+    CGContextMoveToPoint(ctx, x2, y3Bot);
+    CGContextAddLineToPoint(ctx, x2, yTop);
 
     /* Linee verticali col2-col3 e col3-col4 (solo righe 1 e 2) */
-    CGContextMoveToPoint(ctx, x3, y - 2*H_RIG);
-    CGContextAddLineToPoint(ctx, x3, y);
-    CGContextMoveToPoint(ctx, x4, y - 2*H_RIG);
-    CGContextAddLineToPoint(ctx, x4, y);
+    CGContextMoveToPoint(ctx, x3, y2Bot);
+    CGContextAddLineToPoint(ctx, x3, yTop);
+    CGContextMoveToPoint(ctx, x4, y2Bot);
+    CGContextAddLineToPoint(ctx, x4, yTop);
 
     CGContextStrokePath(ctx);
 
-    return yBot - 5;
+    return y3Bot - 5;
 }
 
 /* ============================================================
@@ -596,28 +707,39 @@ static CGFloat disegnaBeniServizi(CGContextRef ctx, const FatturaData *f, CGFloa
     const CGFloat xs[5] = {PDF_X, PDF_X+195, PDF_X+260, PDF_X+345, PDF_X+435};
     const CGFloat ws[5] = {195, 65, 85, 90, 60};
 
-    int nRig = 1 + f->numLinee;  /* 1 riga intestazione + righe dati */
+    int nLinee = f->numLinee;
 
-    /* ----- Riga intestazione (grigio pieno) ----- */
+    /* Calcola l'altezza di ciascuna riga dati in base alla descrizione */
+    CGFloat *rowH = calloc(nLinee > 0 ? nLinee : 1, sizeof(CGFloat));
+    for (int i = 0; i < nLinee; i++) {
+        NSString *desc = [NSString stringWithUTF8String:f->linee[i].descrizione ?: ""];
+        rowH[i] = altezzaTestoAvvolto(desc, ws[0]);
+    }
+
+    CGFloat yTop = y;
+
+    /* ----- Riga intestazione (grigio pieno, altezza fissa) ----- */
     for (int c = 0; c < N; c++)
-        riempireRettangolo(ctx, xs[c], y - H_RIG, ws[c], H_RIG,
+        riempireRettangolo(ctx, xs[c], yTop - H_RIG, ws[c], H_RIG,
                            SFTH_R, SFTH_G, SFTH_B);
 
     disegnaTestoCella(ctx, @"Descrizione",    YES, NSTextAlignmentLeft,
-                      xs[0], y-H_RIG, ws[0], TXT_R, TXT_G, TXT_B);
+                      xs[0], yTop-H_RIG, ws[0], TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"Quantità",        YES, NSTextAlignmentCenter,
-                      xs[1], y-H_RIG, ws[1], TXT_R, TXT_G, TXT_B);
+                      xs[1], yTop-H_RIG, ws[1], TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"Prezzo unitario", YES, NSTextAlignmentRight,
-                      xs[2], y-H_RIG, ws[2], TXT_R, TXT_G, TXT_B);
+                      xs[2], yTop-H_RIG, ws[2], TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"Prezzo totale",   YES, NSTextAlignmentRight,
-                      xs[3], y-H_RIG, ws[3], TXT_R, TXT_G, TXT_B);
+                      xs[3], yTop-H_RIG, ws[3], TXT_R, TXT_G, TXT_B);
     disegnaTestoCella(ctx, @"IVA",             YES, NSTextAlignmentCenter,
-                      xs[4], y-H_RIG, ws[4], TXT_R, TXT_G, TXT_B);
+                      xs[4], yTop-H_RIG, ws[4], TXT_R, TXT_G, TXT_B);
 
-    /* ----- Righe dati ----- */
-    for (int i = 0; i < f->numLinee; i++) {
+    /* ----- Righe dati con altezza variabile ----- */
+    CGFloat yRowTop = yTop - H_RIG;
+    for (int i = 0; i < nLinee; i++) {
         const LineaFattura *rl = &f->linee[i];
-        CGFloat yR = y - (i + 2) * H_RIG;  /* +1 per intestazione */
+        CGFloat rh     = rowH[i];
+        CGFloat yRowBot = yRowTop - rh;
 
         NSString *desc = [NSString stringWithUTF8String:rl->descrizione ?: ""];
         NSString *qta  = fmtImporto(rl->quantita);
@@ -625,16 +747,57 @@ static CGFloat disegnaBeniServizi(CGContextRef ctx, const FatturaData *f, CGFloa
         NSString *ptot = fmtImportoEuro(rl->prezzoTotale);
         NSString *iva  = [NSString stringWithFormat:@"%.0f%%", rl->aliquotaIVA];
 
-        disegnaTestoCella(ctx, desc, NO, NSTextAlignmentLeft,  xs[0], yR, ws[0], TXT_R, TXT_G, TXT_B);
-        disegnaTestoCella(ctx, qta,  NO, NSTextAlignmentCenter, xs[1], yR, ws[1], TXT_R, TXT_G, TXT_B);
-        disegnaTestoCella(ctx, pun,  NO, NSTextAlignmentRight,  xs[2], yR, ws[2], TXT_R, TXT_G, TXT_B);
-        disegnaTestoCella(ctx, ptot, NO, NSTextAlignmentRight,  xs[3], yR, ws[3], TXT_R, TXT_G, TXT_B);
-        disegnaTestoCella(ctx, iva,  NO, NSTextAlignmentCenter, xs[4], yR, ws[4], TXT_R, TXT_G, TXT_B);
+        /* Descrizione: multi-riga se necessario */
+        if (rh > H_RIG)
+            disegnaTestoCellaMultiriga(ctx, desc, NO,
+                                       xs[0], yRowBot, ws[0], rh, TXT_R, TXT_G, TXT_B);
+        else
+            disegnaTestoCella(ctx, desc, NO, NSTextAlignmentLeft,
+                              xs[0], yRowBot, ws[0], TXT_R, TXT_G, TXT_B);
+
+        /* Colonne numeriche: testo singolo allineato in alto */
+        disegnaTestoCellaH(ctx, qta,  NO, NSTextAlignmentCenter,
+                           xs[1], yRowBot, ws[1], rh, TXT_R, TXT_G, TXT_B);
+        disegnaTestoCellaH(ctx, pun,  NO, NSTextAlignmentRight,
+                           xs[2], yRowBot, ws[2], rh, TXT_R, TXT_G, TXT_B);
+        disegnaTestoCellaH(ctx, ptot, NO, NSTextAlignmentRight,
+                           xs[3], yRowBot, ws[3], rh, TXT_R, TXT_G, TXT_B);
+        disegnaTestoCellaH(ctx, iva,  NO, NSTextAlignmentCenter,
+                           xs[4], yRowBot, ws[4], rh, TXT_R, TXT_G, TXT_B);
+
+        yRowTop = yRowBot;
+    }
+    CGFloat yBot = yRowTop;
+
+    /* ----- Griglia con righe a altezza variabile ----- */
+    CGContextSetRGBStrokeColor(ctx, BRD_R, BRD_G, BRD_B, 1.0);
+    CGContextSetLineWidth(ctx, 0.5);
+
+    /* Bordo esterno */
+    CGContextStrokeRect(ctx, CGRectMake(xs[0], yBot, PDF_W, yTop - yBot));
+
+    /* Linea dopo l'intestazione */
+    CGContextMoveToPoint(ctx, xs[0], yTop - H_RIG);
+    CGContextAddLineToPoint(ctx, xs[0] + PDF_W, yTop - H_RIG);
+
+    /* Linee tra le righe dati */
+    CGFloat yLine = yTop - H_RIG;
+    for (int i = 0; i < nLinee - 1; i++) {
+        yLine -= rowH[i];
+        CGContextMoveToPoint(ctx, xs[0], yLine);
+        CGContextAddLineToPoint(ctx, xs[0] + PDF_W, yLine);
     }
 
-    disegnaGriglia(ctx, xs, ws, N, y, nRig);
+    /* Linee verticali interne (tutta l'altezza) */
+    for (int c = 1; c < N; c++) {
+        CGContextMoveToPoint(ctx, xs[c], yBot);
+        CGContextAddLineToPoint(ctx, xs[c], yTop);
+    }
 
-    return y - nRig * H_RIG - 5;
+    CGContextStrokePath(ctx);
+
+    free(rowH);
+    return yBot - 5;
 }
 
 /* ============================================================
@@ -677,7 +840,7 @@ static CGFloat disegnaRiepilogo(CGContextRef ctx, const FatturaData *f, CGFloat 
 
     disegnaGriglia(ctx, xs, ws, N, y, nRig);
 
-    y = y - nRig * H_RIG - 8;
+    y = y - nRig * H_RIG - 14;
 
     /* Totale imponibile e IVA per riga (dal riepilogo) */
     for (int i = 0; i < f->numRiepiloghi; i++) {
