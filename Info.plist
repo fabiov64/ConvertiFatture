@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+    "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Identificatore univoco dell'applicazione -->
+    <key>CFBundleIdentifier</key>
+    <string>it.convertiFatture</string>
+
+    <!-- Nome visualizzato nel Finder e nel Dock -->
+    <key>CFBundleName</key>
+    <string>ConvertiFatture</string>
+
+    <!-- Nome del file eseguibile dentro il bundle -->
+    <key>CFBundleExecutable</key>
+    <string>ConvertiFatture</string>
+
+    <!-- Tipo di bundle: APPL = applicazione macOS -->
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+
+    <!-- Versione pubblica visualizzata in "Informazioni su" -->
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+
+    <!-- Versione build interna -->
+    <key>CFBundleVersion</key>
+    <string>1</string>
+
+    <!-- Abilita il rendering ad alta risoluzione su schermi Retina -->
+    <key>NSHighResolutionCapable</key>
+    <true/>
+
+    <!-- Versione minima di macOS supportata (Intel e Apple Silicon) -->
+    <key>LSMinimumSystemVersion</key>
+    <string>10.14</string>
+
+    <!-- Classe principale dell'applicazione Cocoa -->
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+
+    <!-- Icona dell'applicazione (file AppIcon.icns in Resources/) -->
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+
+    <!-- Descrizione per l'accesso ai file (richiesta da macOS per NSOpenPanel) -->
+    <key>NSAppleEventsUsageDescription</key>
+    <string>ConvertiFatture utilizza Apple Events per aprire file PDF dopo la conversione.</string>
+</dict>
+</plist>
