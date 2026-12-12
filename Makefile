@@ -20,7 +20,8 @@ CFLAGS  = -Wall -Wextra -fobjc-arc -O2 \
           -framework Cocoa \
           -framework CoreText \
           -framework CoreGraphics \
-          -framework Foundation
+          -framework Foundation \
+          -mmacosx-version-min=10.14
 
 # ---------------------------------------------------------------------------
 # Nome dell'applicazione e struttura del bundle
